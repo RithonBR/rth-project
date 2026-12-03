@@ -209,6 +209,15 @@ class AoiMixin:
         self._btn_aoi_desmarcar.clicked.connect(self._on_aoi_deselect_all)
         bot_row.addWidget(self._btn_aoi_desmarcar)
 
+        self._btn_aoi_retry = QPushButton('↺  Recarregar Falhadas / Retry Failed')
+        self._btn_aoi_retry.setMinimumHeight(34)
+        self._btn_aoi_retry.setEnabled(False)
+        self._btn_aoi_retry.setToolTip(
+            'Recarrega thumbnails que falharam (exibindo —).\n'
+            'Reloads thumbnails that failed (showing —).')
+        self._btn_aoi_retry.clicked.connect(self._on_aoi_retry_failed)
+        bot_row.addWidget(self._btn_aoi_retry)
+
         self._btn_aoi_baixar = QPushButton('⬇  Baixar na AOI / Download AOI')
         self._btn_aoi_baixar.setMinimumHeight(34)
         self._btn_aoi_baixar.setEnabled(False)
@@ -326,6 +335,7 @@ class AoiMixin:
             placeholder.setStyleSheet('color:#aaa; font-size:12px;')
             self._aoi_scroll.setWidget(placeholder)
             self._btn_aoi_baixar.setEnabled(False)
+            self._btn_aoi_retry.setEnabled(False)
             return
 
         self._aoi_inner = QWidget()
@@ -346,6 +356,7 @@ class AoiMixin:
 
         self._aoi_load_more_cards(_AOI_PAGE_SIZE)
         self._btn_aoi_baixar.setEnabled(True)
+        self._btn_aoi_retry.setEnabled(True)
 
     def _aoi_load_more_cards(self, batch=_AOI_MORE_SIZE):
         """Renderiza o próximo lote de cards AOI / Render next batch of AOI cards."""
@@ -475,6 +486,23 @@ class AoiMixin:
         self._aoi_selected_card_idx = idx
         for i, card in enumerate(self._aoi_cards):
             card.set_selected(i == idx)
+
+    def _on_aoi_retry_failed(self):
+        """Recarrega thumbnails que falharam (label == '—') /
+        Reload thumbnails that failed (label == '—')."""
+        count = 0
+        for card in self._aoi_cards:
+            pm = card.lbl_thumb.pixmap()
+            has_pixmap = pm is not None and not pm.isNull()
+            if not has_pixmap and card.lbl_thumb.text() == '—':
+                card._thumb_loaded = False
+                card.lbl_thumb.setText('COG...')
+                card.load_thumb(self._aoi_cancel_flag)
+                count += 1
+        if count:
+            self._lbl_aoi_status.setText(
+                'Recarregando {} thumbnail(s)... / Retrying {} thumbnail(s)...'.format(
+                    count, count))
 
     def _on_aoi_deselect_all(self):
         """Desmarca todos os checkboxes e limpa a seleção visual /
