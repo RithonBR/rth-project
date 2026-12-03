@@ -560,7 +560,10 @@ class DownloadThread(QThread):
                 # MS composite (3 bands)
                 # output_suffix permite nomear bandas extras com a chave real (ex: 'B11') /
                 # output_suffix lets extra bands be named with the real key (e.g. 'B11')
-                file_suffix = self._output_suffix or comp_key
+                raw_suffix = self._output_suffix or comp_key
+                if isinstance(raw_suffix, str) and raw_suffix.startswith('CUSTOM:'):
+                    raw_suffix = raw_suffix[7:]
+                file_suffix = safe_id(raw_suffix)
                 out_name = '{}_{}.tif'.format(sid, file_suffix)
                 out_path = os.path.join(self._output_dir, out_name)
 

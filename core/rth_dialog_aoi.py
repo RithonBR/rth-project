@@ -24,7 +24,7 @@ from qgis.PyQt.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel,
     QPushButton, QScrollArea, QGridLayout,
 )
-from qgis.PyQt.QtCore import Qt
+from qgis.PyQt.QtCore import Qt, QTimer
 
 from .rth_scene_card import SceneCard
 from .rth_aoi_thumb import load_aoi_thumb_async
@@ -41,7 +41,18 @@ try:
 except AttributeError:
     _ALIGN_TOP = Qt.AlignTop
 
-_GRID_COLS = 4
+_GRID_COLS     = 3    # 3 colunas para cards AOI maiores / 3 columns for larger AOI cards
+_AOI_PAGE_SIZE = 15   # cards iniciais / initial cards
+_AOI_MORE_SIZE = 9    # cards por scroll (múltiplo de 3) / cards per scroll (multiple of 3)
+
+
+def _square_bbox(bbox, zoom=1.15):
+    """Retorna bbox quadrada centralizada com zoom out / Return square bbox centered with zoom out."""
+    min_lon, min_lat, max_lon, max_lat = bbox
+    cx   = (min_lon + max_lon) / 2.0
+    cy   = (min_lat + max_lat) / 2.0
+    half = max(max_lon - min_lon, max_lat - min_lat) / 2.0 * zoom
+    return [cx - half, cy - half, cx + half, cy + half]
 
 
 # ── Card de cena com thumbnail AOI ────────────────────────────────────────────
@@ -50,11 +61,21 @@ class AoiSceneCard(SceneCard):
     """Card de cena que gera thumbnail a partir de bandas COG recortadas na AOI /
     Scene card that generates thumbnail from COG bands clipped to AOI."""
 
+    # Thumbnail quadrado maior para facilitar inspeção visual da área
+    # Larger square thumbnail for easier visual inspection of the area
+    THUMB_W = 230
+    THUMB_H = 230
+    CARD_W  = 240
+    CARD_H  = 305
+
     def __init__(self, idx, feature, collection_id, band_tuple, aoi_bbox, parent=None):
         super().__init__(idx, feature, parent)
         self._collection_id = collection_id
         self._band_tuple    = band_tuple
         self._aoi_bbox      = aoi_bbox
+        # bbox quadrada para o thumbnail — evita distorção em AOIs esticadas
+        # square bbox for thumbnail — avoids distortion on elongated AOIs
+        self._display_bbox  = _square_bbox(aoi_bbox)
 
     def load_thumb(self, cancel_flag):
         """Substitui o carregador de thumbnail STAC pelo gerador COG com recorte à AOI /
@@ -63,7 +84,7 @@ class AoiSceneCard(SceneCard):
             self.lbl_thumb.setText('COG...')
             load_aoi_thumb_async(
                 self._feature, self._collection_id, self._band_tuple,
-                self._aoi_bbox, self.lbl_thumb, cancel_flag,
+                self._display_bbox, self.lbl_thumb, cancel_flag,
                 w=self.THUMB_W, h=self.THUMB_H)
             self._thumb_loaded = True
 
@@ -96,6 +117,17 @@ class AoiMixin:
         self._aoi_band_tuple        = None
         self._aoi_collection_id     = None
         self._aoi_composition_key   = None
+        self._aoi_rendered          = 0
+        self._aoi_inner             = None
+        self._aoi_grid              = None
+        # Paginação de API / API pagination
+        self._aoi_next_body         = None
+        self._aoi_total_matched     = 0
+        self._aoi_current_page      = 1
+        self._aoi_loading_more      = False
+        self._aoi_search_fn         = None
+        self._aoi_search_args       = ()
+        self._aoi_search_kwargs     = {}
 
     def _setup_aoi_panel(self):
         """Monta o painel de AOI como QWidget filho do diálogo / Build AOI panel as child QWidget of dialog."""
@@ -262,6 +294,14 @@ class AoiMixin:
             args   = (collection_id, self._aoi_bbox, date_ini, date_fim, cloud_max)
             kwargs = {'page': 1}
 
+        self._aoi_search_fn      = fn
+        self._aoi_search_args    = args
+        self._aoi_search_kwargs  = dict(kwargs)
+        self._aoi_current_page   = 1
+        self._aoi_next_body      = None
+        self._aoi_total_matched  = 0
+        self._aoi_loading_more   = False
+
         self._aoi_loader = _PageLoader(fn, args, kwargs)
         self._aoi_loader.done.connect(self._on_aoi_page_loaded)
         self._aoi_loader.failed.connect(self._on_aoi_failed)
@@ -272,6 +312,10 @@ class AoiMixin:
         self._aoi_results           = features
         self._aoi_cards             = []
         self._aoi_selected_card_idx = None
+        self._aoi_rendered          = 0
+        self._aoi_next_body         = next_body
+        self._aoi_total_matched     = total if total else len(features)
+        self._aoi_loading_more      = False
         self._btn_aoi_puxar.setEnabled(True)
 
         if not features:
@@ -284,30 +328,141 @@ class AoiMixin:
             self._btn_aoi_baixar.setEnabled(False)
             return
 
-        n = len(features)
-        self._lbl_aoi_status.setText(
-            '{} cena(s) encontrada(s) / {} scene(s) found'.format(n, n))
+        self._aoi_inner = QWidget()
+        self._aoi_grid  = QGridLayout(self._aoi_inner)
+        self._aoi_grid.setSpacing(8)
+        self._aoi_grid.setContentsMargins(8, 8, 8, 8)
+        self._aoi_grid.setAlignment(_ALIGN_TOP)
 
-        inner = QWidget()
-        grid  = QGridLayout(inner)
-        grid.setSpacing(8)
-        grid.setContentsMargins(8, 8, 8, 8)
-        grid.setAlignment(_ALIGN_TOP)
+        self._aoi_scroll.setWidget(self._aoi_inner)
 
-        for i, feature in enumerate(features):
+        # Conecta scroll para carregamento progressivo / Connect scroll for progressive loading
+        sb = self._aoi_scroll.verticalScrollBar()
+        try:
+            sb.valueChanged.disconnect(self._on_aoi_scroll)
+        except Exception:  # nosec B110
+            pass
+        sb.valueChanged.connect(self._on_aoi_scroll)
+
+        self._aoi_load_more_cards(_AOI_PAGE_SIZE)
+        self._btn_aoi_baixar.setEnabled(True)
+
+    def _aoi_load_more_cards(self, batch=_AOI_MORE_SIZE):
+        """Renderiza o próximo lote de cards AOI / Render next batch of AOI cards."""
+        start = self._aoi_rendered
+        end   = min(start + batch, len(self._aoi_results))
+        for i in range(start, end):
+            feature = self._aoi_results[i]
             card = AoiSceneCard(
                 i, feature,
                 self._aoi_collection_id,
                 self._aoi_band_tuple,
                 self._aoi_bbox,
-                parent=inner)
+                parent=self._aoi_inner)
             card.selected.connect(self._on_aoi_card_clicked)
-            grid.addWidget(card, i // _GRID_COLS, i % _GRID_COLS)
+            self._aoi_grid.addWidget(card, i // _GRID_COLS, i % _GRID_COLS)
             self._aoi_cards.append(card)
             card.load_thumb(self._aoi_cancel_flag)
+        self._aoi_rendered = end
 
-        self._aoi_scroll.setWidget(inner)
-        self._btn_aoi_baixar.setEnabled(True)
+        self._update_aoi_status()
+        # Se o conteúdo cabe na tela sem rolar, carrega mais automaticamente
+        # If content fits on screen without scrolling, load more automatically
+        QTimer.singleShot(80, self._aoi_autofill)
+
+    def _aoi_autofill(self):
+        """Carrega mais cards quando o conteúdo não preenche o viewport /
+        Load more cards when content does not fill the viewport."""
+        if self._aoi_rendered >= len(self._aoi_results):
+            return
+        sb = self._aoi_scroll.verticalScrollBar()
+        if sb.maximum() == 0:
+            self._aoi_load_more_cards(_AOI_MORE_SIZE)
+
+    def _update_aoi_status(self):
+        """Atualiza o label de status com contagem de cenas / Update status label with scene count."""
+        shown   = self._aoi_rendered
+        in_mem  = len(self._aoi_results)
+        matched = self._aoi_total_matched or in_mem
+        has_more_api = (in_mem < matched) or bool(self._aoi_next_body)
+
+        if shown < in_mem:
+            self._lbl_aoi_status.setText(
+                '{} de {} cenas / {} of {} scenes — role para ver mais / scroll for more'.format(
+                    shown, matched, shown, matched))
+        elif has_more_api:
+            self._lbl_aoi_status.setText(
+                '{} de {} cenas / {} of {} scenes — role para carregar mais / scroll to load more'.format(
+                    shown, matched, shown, matched))
+        else:
+            self._lbl_aoi_status.setText(
+                '{} cena(s) / {} scene(s)'.format(shown, shown))
+
+    def _on_aoi_scroll(self, value):
+        """Carrega mais cards ou busca próxima página da API ao chegar ao fim do scroll /
+        Load more cards or fetch next API page when reaching scroll end."""
+        if getattr(self, '_aoi_loading_more', False):
+            return
+        sb      = self._aoi_scroll.verticalScrollBar()
+        maximum = sb.maximum()
+        if maximum <= 0 or value < maximum * 0.80:
+            return
+        if self._aoi_rendered < len(self._aoi_results):
+            # Ainda há cards em memória para renderizar / More cards in memory to render
+            self._aoi_load_more_cards(_AOI_MORE_SIZE)
+        else:
+            # Memória esgotada — busca próxima página da API se disponível
+            # Memory exhausted — fetch next API page if available
+            in_mem  = len(self._aoi_results)
+            matched = self._aoi_total_matched or in_mem
+            if in_mem < matched or self._aoi_next_body:
+                self._aoi_fetch_next_page()
+
+    def _aoi_fetch_next_page(self):
+        """Busca a próxima página da API STAC e anexa os resultados /
+        Fetch the next STAC API page and append results."""
+        if self._aoi_loading_more or not self._aoi_search_fn:
+            return
+        self._aoi_loading_more = True
+        self._lbl_aoi_status.setText('Carregando mais... / Loading more...')
+
+        if self._aoi_next_body:
+            # Planetary Computer — paginação por cursor / cursor-based pagination
+            fn     = search_stac_pc
+            args   = self._aoi_search_args
+            kwargs = {'cursor_body': self._aoi_next_body}
+        else:
+            # INPE/BDC — paginação por número de página / page-number pagination
+            self._aoi_current_page += 1
+            fn     = self._aoi_search_fn
+            args   = self._aoi_search_args
+            kwargs = dict(self._aoi_search_kwargs)
+            kwargs['page'] = self._aoi_current_page
+
+        self._aoi_more_loader = _PageLoader(fn, args, kwargs)
+        self._aoi_more_loader.done.connect(self._on_aoi_more_loaded)
+        self._aoi_more_loader.failed.connect(self._on_aoi_more_failed)
+        self._aoi_more_loader.start()
+
+    def _on_aoi_more_loaded(self, features, total, next_body, prev_body):
+        """Anexa novas cenas da API ao grid / Append new API scenes to the grid."""
+        self._aoi_loading_more = False
+        if not features:
+            self._aoi_next_body = None
+            self._lbl_aoi_status.setText(
+                'Todas as cenas carregadas / All scenes loaded — {} cenas / {} scenes'.format(
+                    self._aoi_rendered, self._aoi_rendered))
+            return
+        self._aoi_results.extend(features)
+        self._aoi_next_body = next_body
+        if total:
+            self._aoi_total_matched = total
+        self._aoi_load_more_cards(len(features))
+
+    def _on_aoi_more_failed(self, err):
+        """Trata falha ao buscar próxima página / Handle failure fetching next page."""
+        self._aoi_loading_more = False
+        self._update_aoi_status()
 
     def _on_aoi_failed(self, err):
         """Exibe mensagem de erro / Display error message."""
