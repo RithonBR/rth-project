@@ -62,28 +62,6 @@ changelog=
     BR RTH API Browser — Nova funcionalidade: Composição Personalizada / Custom Composition. Arraste bandas para os slots R, G e B via drag-and-drop, aplique sem salvar ou salve com nome para reutilizar. Suporte a bandas extras monoband no download.
     US RTH API Browser — New feature: Custom Composition. Drag bands to R, G and B slots via drag-and-drop, apply without saving or save with a name for later reuse. Extra monoband download supported for additional bands.
 
-    1.2.7 (2026-06-03)
-    BR Após atualizar o plugin, reinicie o QGIS para que as mudanças tenham efeito. Sem o reinício, o QGIS continua usando a versão anterior em memória.
-    US After updating the plugin, restart QGIS for the changes to take effect. Without restarting, QGIS keeps running the previous version from memory.
-    BR GeoBase — Correção de carregamento de camadas WFS, WMS e WCS no QGIS 4: adicionado fallback automático via driver GDAL quando o provider nativo falha silenciosamente.
-    US GeoBase — Fixed WFS, WMS and WCS layer loading in QGIS 4: added automatic GDAL driver fallback when the native provider silently fails.
-    BR GeoBase — Corrigido erro de certificado SSL no servidor MB/DHN (idem.dhn.mar.mil.br): as camadas agora carregam normalmente.
-    US GeoBase — Fixed SSL certificate error for MB/DHN server (idem.dhn.mar.mil.br): layers now load correctly.
-    BR GeoBase — Mensagens de erro mais claras quando um servidor WMS/WCS está lento, inacessível ou com acesso público bloqueado (HTTP 403/404/SSL).
-    US GeoBase — Improved error messages when a WMS/WCS server is slow, unreachable or has blocked public access (HTTP 403/404/SSL).
-    BR GeoBase — Corrigido comportamento do botão "Selecionar Tudo" quando um filtro está ativo: seleções ocultas pelo filtro não persistem mais.
-    US GeoBase — Fixed "Select All" button behavior when a filter is active: hidden selections no longer persist after filtering.
-    BR RTH API Browser — Corrigido erro "QLabel has been deleted" ao fechar o painel ou trocar de item enquanto thumbnails ainda estavam carregando.
-    US RTH API Browser — Fixed "QLabel has been deleted" error when closing the panel or switching items while thumbnails were still loading.
-    BR RTH API Browser — Corrigida paginação para provedores AWS e Planetary Computer: botões Próxima/Anterior agora aparecem corretamente quando há mais de 100 cenas.
-    US RTH API Browser — Fixed pagination for AWS and Planetary Computer providers: Next/Previous buttons now appear correctly when there are more than 100 scenes.
-    BR RTH API Browser — Planetary Computer agora usa paginação por cursor nativa: navegar entre páginas não trava mais o QGIS.
-    US RTH API Browser — Planetary Computer now uses native cursor-based pagination: navigating between pages no longer freezes QGIS.
-    BR Nova ferramenta: "Identificar Localização" em Funcionalidades Adicionais — clique no mapa para exibir cidade, município, estado e país via Nominatim/OpenStreetMap.
-    US New tool: "Identify Location" in Additional Tools — click on the map to display city, municipality, state and country via Nominatim/OpenStreetMap.
-    BR Nova ferramenta: "Calcular Perímetro" em Funcionalidades Adicionais — calcula o perímetro das feições selecionadas em metros ou km com projeção UTM regional automática.
-    US New tool: "Calc Perimeter" in Additional Tools — calculates the perimeter of selected features in metres or km with automatic regional UTM projection.
-
 
 
 # Tags are comma separated with spaces allowed
