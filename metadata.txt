@@ -27,8 +27,8 @@ changelog=
     US After updating the plugin, restart QGIS for the changes to take effect. Without restarting, QGIS keeps running the previous version from memory.
     BR RTH Catalogo de Cenas — AWS Element84: corrigida paginacao que retornava sempre a primeira pagina. A API usa cursor (token next), nao offset. Implementado infinite scroll: role para baixo para carregar mais cenas sem trocar de pagina.
     US RTH Scene Catalog — AWS Element84: fixed pagination that always returned the first page. The API uses a cursor (next token), not offset. Implemented infinite scroll: scroll down to load more scenes without changing page.
-    BR RTH Catalogo de Cenas — Thumbnails pretas corrigidas no provedor INPE/BDC: pixels NoData (valor 65535 em uint16) agora sao excluidos do calculo de stretch percentilico 2%/98%, evitando que dados reais fiquem comprimidos e resultem em imagem preta.
-    US RTH Scene Catalog — Fixed black thumbnails for INPE/BDC provider: NoData pixels (value 65535 in uint16) are now excluded from the 2%/98% percentile stretch calculation, preventing real data from being compressed into a black image.
+    BR RTH Catalogo de Cenas — Thumbnails pretas corrigidas no provedor INPE/BDC: pixels NoData (valor 65535 em uint16) agora sao excluidos do calculo de stretch percentilico (p2/p98), evitando que dados reais fiquem comprimidos e resultem em imagem preta.
+    US RTH Scene Catalog — Fixed black thumbnails for INPE/BDC provider: NoData pixels (value 65535 in uint16) are now excluded from the percentile stretch calculation (p2/p98), preventing real data from being compressed into a black image.
     BR RTH Catalogo de Cenas — Clicar em Proxima/Anterior agora cancela imediatamente os workers de thumbnail da pagina atual, liberando o pool de threads e respondendo mais rapido.
     US RTH Scene Catalog — Clicking Next/Previous now immediately cancels the current page's thumbnail workers, freeing the thread pool and responding faster.
     BR Compatibilidade com QGIS 4.2 (PyQt6): corrigido erro ModuleNotFoundError ao importar sip — adicionado fallback automatico para PyQt6.sip.
