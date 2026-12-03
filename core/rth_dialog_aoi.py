@@ -28,7 +28,7 @@ from qgis.PyQt.QtCore import Qt, QTimer
 
 from .rth_scene_card import SceneCard
 from .rth_aoi_thumb import load_aoi_thumb_async
-from .rth_stac_api import _route_for, STAC_PC, search_stac, search_stac_pc
+from .rth_stac_api import _route_for, STAC_PC, STAC_ELEMENT84, search_stac, search_stac_pc
 from .rth_dialog_results import _PageLoader
 
 try:
@@ -125,6 +125,7 @@ class AoiMixin:
         self._aoi_total_matched     = 0
         self._aoi_current_page      = 1
         self._aoi_loading_more      = False
+        self._aoi_all_loaded        = False
         self._aoi_search_fn         = None
         self._aoi_search_args       = ()
         self._aoi_search_kwargs     = {}
@@ -310,6 +311,7 @@ class AoiMixin:
         self._aoi_next_body      = None
         self._aoi_total_matched  = 0
         self._aoi_loading_more   = False
+        self._aoi_all_loaded     = False
 
         self._aoi_loader = _PageLoader(fn, args, kwargs)
         self._aoi_loader.done.connect(self._on_aoi_page_loaded)
@@ -392,22 +394,22 @@ class AoiMixin:
 
     def _update_aoi_status(self):
         """Atualiza o label de status com contagem de cenas / Update status label with scene count."""
-        shown   = self._aoi_rendered
-        in_mem  = len(self._aoi_results)
-        matched = self._aoi_total_matched or in_mem
-        has_more_api = (in_mem < matched) or bool(self._aoi_next_body)
+        shown      = self._aoi_rendered
+        in_mem     = len(self._aoi_results)
+        matched    = self._aoi_total_matched or in_mem
+        all_done   = getattr(self, '_aoi_all_loaded', False)
 
         if shown < in_mem:
             self._lbl_aoi_status.setText(
                 '{} de {} cenas / {} of {} scenes — role para ver mais / scroll for more'.format(
                     shown, matched, shown, matched))
-        elif has_more_api:
+        elif not all_done:
             self._lbl_aoi_status.setText(
-                '{} de {} cenas / {} of {} scenes — role para carregar mais / scroll to load more'.format(
-                    shown, matched, shown, matched))
+                '{} cenas — role para carregar mais / {} scenes — scroll to load more'.format(
+                    shown, shown))
         else:
             self._lbl_aoi_status.setText(
-                '{} cena(s) / {} scene(s)'.format(shown, shown))
+                '{} cena(s) — todas carregadas / {} scene(s) — all loaded'.format(shown, shown))
 
     def _on_aoi_scroll(self, value):
         """Carrega mais cards ou busca próxima página da API ao chegar ao fim do scroll /
@@ -421,35 +423,65 @@ class AoiMixin:
         if self._aoi_rendered < len(self._aoi_results):
             # Ainda há cards em memória para renderizar / More cards in memory to render
             self._aoi_load_more_cards(_AOI_MORE_SIZE)
-        else:
-            # Memória esgotada — busca próxima página da API se disponível
-            # Memory exhausted — fetch next API page if available
-            in_mem  = len(self._aoi_results)
-            matched = self._aoi_total_matched or in_mem
-            if in_mem < matched or self._aoi_next_body:
-                self._aoi_fetch_next_page()
+        elif not getattr(self, '_aoi_all_loaded', False):
+            # Memória esgotada — busca próxima página da API /
+            # Memory exhausted — fetch next API page
+            self._aoi_fetch_next_page()
 
     def _aoi_fetch_next_page(self):
-        """Busca a próxima página da API STAC e anexa os resultados /
-        Fetch the next STAC API page and append results."""
+        """Busca a próxima página da API STAC e anexa os resultados.
+        PC/Element84: janela de datas (igual ao catálogo de cenas).
+        INPE/BDC: número de página.
+        Fetch the next STAC API page. PC/Element84: date window. INPE/BDC: page number."""
         if self._aoi_loading_more or not self._aoi_search_fn:
             return
-        self._aoi_loading_more = True
-        self._lbl_aoi_status.setText('Carregando mais... / Loading more...')
 
-        if self._aoi_next_body:
-            # Planetary Computer — paginação por cursor / cursor-based pagination
+        endpoint, _ = _route_for(self._aoi_collection_id)
+
+        if endpoint in (STAC_PC, STAC_ELEMENT84):
+            # Janela de datas: busca cenas anteriores à mais antiga já carregada —
+            # evita duplicatas e garante ordem cronológica entre páginas.
+            # Date window: fetch scenes older than the oldest loaded —
+            # prevents duplicates and guarantees chronological order across pages.
+            from datetime import datetime, timedelta
+            datetimes = [
+                f.get('properties', {}).get('datetime', '')
+                for f in self._aoi_results
+                if f.get('properties', {}).get('datetime')
+            ]
+            if not datetimes:
+                return
+            oldest    = min(datetimes)
+            date_ini  = self._aoi_search_args[2]
+            if oldest <= date_ini:
+                self._aoi_all_loaded = True
+                self._update_aoi_status()
+                return
+            try:
+                dt           = datetime.fromisoformat(oldest.replace('Z', '+00:00'))
+                new_date_fim = (dt - timedelta(seconds=1)).strftime('%Y-%m-%dT%H:%M:%SZ')
+            except Exception:
+                return
+            a      = self._aoi_search_args
             fn     = search_stac_pc
-            args   = self._aoi_search_args
-            kwargs = {'cursor_body': self._aoi_next_body}
+            args   = (a[0], a[1], a[2], new_date_fim, a[4])
+            kwargs = {'cursor_body': None}
         else:
             # INPE/BDC — paginação por número de página / page-number pagination
+            in_mem  = len(self._aoi_results)
+            matched = self._aoi_total_matched or in_mem
+            if in_mem >= matched:
+                self._aoi_all_loaded = True
+                self._update_aoi_status()
+                return
             self._aoi_current_page += 1
             fn     = self._aoi_search_fn
             args   = self._aoi_search_args
             kwargs = dict(self._aoi_search_kwargs)
             kwargs['page'] = self._aoi_current_page
 
+        self._aoi_loading_more = True
+        self._lbl_aoi_status.setText('Carregando mais... / Loading more...')
         self._aoi_more_loader = _PageLoader(fn, args, kwargs)
         self._aoi_more_loader.done.connect(self._on_aoi_more_loaded)
         self._aoi_more_loader.failed.connect(self._on_aoi_more_failed)
@@ -459,10 +491,8 @@ class AoiMixin:
         """Anexa novas cenas da API ao grid / Append new API scenes to the grid."""
         self._aoi_loading_more = False
         if not features:
-            self._aoi_next_body = None
-            self._lbl_aoi_status.setText(
-                'Todas as cenas carregadas / All scenes loaded — {} cenas / {} scenes'.format(
-                    self._aoi_rendered, self._aoi_rendered))
+            self._aoi_all_loaded = True
+            self._update_aoi_status()
             return
         self._aoi_results.extend(features)
         self._aoi_next_body = next_body
