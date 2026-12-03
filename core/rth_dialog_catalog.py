@@ -8,8 +8,9 @@ rth_dialog_catalog — RTH dialog mixin for catalog, collection and band managem
 # it under the terms of the GNU General Public License v3
 """
 
-# Módulo Qt para processar eventos da interface / Qt module to process UI events
-from qgis.PyQt.QtWidgets import QApplication, QDialog
+# Módulos Qt / Qt modules
+from qgis.PyQt.QtWidgets import QDialog
+from qgis.PyQt.QtCore import QThread, pyqtSignal
 
 # Importa catálogo e funções de composição / Import catalog and composition functions
 from .rth_catalog import (
@@ -19,6 +20,18 @@ from .rth_catalog import (
 )
 # Importa busca de catálogo e detalhes de coleção da API / Import catalog fetch and collection detail from API
 from .rth_stac_api import fetch_stac_catalog, fetch_collection_detail
+
+
+class _CatalogLoader(QThread):
+    """Busca o catálogo STAC em background para não travar a UI / Fetches STAC catalog in background to keep UI responsive."""
+    done   = pyqtSignal(dict)
+    failed = pyqtSignal(str)
+
+    def run(self):
+        try:
+            self.done.emit(fetch_stac_catalog())
+        except Exception as e:
+            self.failed.emit(str(e))
 
 
 class CatalogMixin:
@@ -92,77 +105,79 @@ class CatalogMixin:
         self._on_colecao_changed(0)
 
     def _refresh_catalog_from_api(self):
-        """Tenta buscar o catálogo real da API BDC e filtra aos satélites desejados / Try to fetch real catalog from BDC API and filter to desired satellites."""
+        """Inicia busca do catálogo BDC em background — não bloqueia a UI / Start BDC catalog fetch in background — does not block UI."""
+        # Evita lançar duas requisições ao mesmo tempo / Avoid launching two requests at the same time
+        if getattr(self, '_catalog_loader', None) and self._catalog_loader.isRunning():
+            return
         self._set_status('Carregando catálogo da API BDC... / Loading BDC API catalog...')
-        QApplication.processEvents()
-        try:
-            raw      = fetch_stac_catalog()
-            filtered = {}
-            for sat, colls in raw.items():
-                if sat not in self._DESIRED_SATS:
+        self._catalog_loader = _CatalogLoader()
+        self._catalog_loader.done.connect(self._on_catalog_loaded)
+        self._catalog_loader.failed.connect(self._on_catalog_failed)
+        self._catalog_loader.start()
+
+    def _on_catalog_loaded(self, raw):
+        """Processa o catálogo recebido da API e atualiza os combos / Process catalog received from API and update combos."""
+        filtered = {}
+        for sat, colls in raw.items():
+            if sat not in self._DESIRED_SATS:
+                continue
+            clean = []
+            for cid, title in colls:
+                if any(kw in cid.lower() for kw in self._EXCLUDED_KEYWORDS):
                     continue
-                # Remove coleções com palavras-chave excluídas, aplica overrides e adiciona marcador (Brazil only)
-                # Remove excluded collections, apply title overrides and add (Brazil only) marker
-                clean = []
-                for cid, title in colls:
-                    if any(kw in cid.lower() for kw in self._EXCLUDED_KEYWORDS):
-                        continue
-                    # Override tem prioridade sobre o título vago da API / Override takes priority over vague API title
-                    if cid in self._COLLECTION_TITLE_OVERRIDES:
-                        clean.append((cid, self._COLLECTION_TITLE_OVERRIDES[cid]))
-                    else:
-                        clean.append((cid, title if '(Brazil only)' in title else title + '  [INPE/BDC] (Brazil only)'))
-                if clean:
-                    filtered[sat] = clean
+                if cid in self._COLLECTION_TITLE_OVERRIDES:
+                    clean.append((cid, self._COLLECTION_TITLE_OVERRIDES[cid]))
+                else:
+                    clean.append((cid, title if '(Brazil only)' in title else title + '  [INPE/BDC] (Brazil only)'))
+            if clean:
+                filtered[sat] = clean
 
-            # Garante que coleções externas (PC e AWS) sejam sempre incluídas / Ensure external collections (PC and AWS) are always included
-            _EXTRA_S2 = [
-                ('sentinel-2-l2a',      'Sentinel-2 — Imagens Globais  [Planetary Computer]'),
-                ('sentinel-2-l2a-aws',  'Sentinel-2 — Imagens Globais  [AWS Element84]'),
-            ]
-            _EXTRA_LS = [
-                ('landsat-c2-l2',  'Landsat 4 · 5 · 7 · 8 · 9 — Imagens Globais  [Planetary Computer]'),
-            ]
+        # Garante que coleções externas (PC e AWS) sejam sempre incluídas / Ensure external collections (PC and AWS) are always included
+        _EXTRA_S2 = [
+            ('sentinel-2-l2a',      'Sentinel-2 — Imagens Globais  [Planetary Computer]'),
+            ('sentinel-2-l2a-aws',  'Sentinel-2 — Imagens Globais  [AWS Element84]'),
+        ]
+        _EXTRA_LS = [
+            ('landsat-c2-l2',  'Landsat 4 · 5 · 7 · 8 · 9 — Imagens Globais  [Planetary Computer]'),
+        ]
+        existing_s2 = {cid for cid, _ in filtered.get('Sentinel-2', [])}
+        for entry in _EXTRA_S2:
+            if entry[0] not in existing_s2:
+                filtered.setdefault('Sentinel-2', []).append(entry)
+        existing_ls = {cid for cid, _ in filtered.get('Landsat', [])}
+        for entry in _EXTRA_LS:
+            if entry[0] not in existing_ls:
+                filtered.setdefault('Landsat', []).append(entry)
 
-            existing_s2 = {cid for cid, _ in filtered.get('Sentinel-2', [])}
-            for entry in _EXTRA_S2:
-                if entry[0] not in existing_s2:
-                    filtered.setdefault('Sentinel-2', []).append(entry)
+        # Aplica ordem de coleções por satélite (Imagens → DataCube → Global) / Apply collection order per satellite
+        for sat, order in self._COLLECTION_ORDER.items():
+            if sat not in filtered:
+                continue
+            by_id     = {e[0]: e for e in filtered[sat]}
+            ordered   = [by_id[cid] for cid in order if cid in by_id]
+            remaining = [e for e in filtered[sat] if e[0] not in set(order)]
+            filtered[sat] = ordered + remaining
 
-            existing_ls = {cid for cid, _ in filtered.get('Landsat', [])}
-            for entry in _EXTRA_LS:
-                if entry[0] not in existing_ls:
-                    filtered.setdefault('Landsat', []).append(entry)
+        # Aplica ordem dos satélites no combo / Apply satellite order in combo
+        ordered_catalog = {}
+        for sat in self._SATELLITE_ORDER:
+            if sat in filtered:
+                ordered_catalog[sat] = filtered[sat]
+        for sat in filtered:
+            if sat not in ordered_catalog:
+                ordered_catalog[sat] = filtered[sat]
 
-            # Aplica ordem de coleções por satélite (Imagens → DataCube → Global) / Apply collection order per satellite
-            for sat, order in self._COLLECTION_ORDER.items():
-                if sat not in filtered:
-                    continue
-                by_id     = {e[0]: e for e in filtered[sat]}
-                ordered   = [by_id[cid] for cid in order if cid in by_id]
-                remaining = [e for e in filtered[sat] if e[0] not in set(order)]
-                filtered[sat] = ordered + remaining
+        self._api_catalog = ordered_catalog
+        self._populate_satellites(self._api_catalog)
+        self._set_status(
+            'Catálogo atualizado ({} satélites) / Catalog updated ({} satellites)'.format(
+                len(self._api_catalog), len(self._api_catalog)))
 
-            # Aplica ordem dos satélites no combo / Apply satellite order in combo
-            ordered_catalog = {}
-            for sat in self._SATELLITE_ORDER:
-                if sat in filtered:
-                    ordered_catalog[sat] = filtered[sat]
-            # Satélites não listados em _SATELLITE_ORDER vão ao final / Unlisted satellites go at the end
-            for sat in filtered:
-                if sat not in ordered_catalog:
-                    ordered_catalog[sat] = filtered[sat]
-
-            self._api_catalog = ordered_catalog
-            self._populate_satellites(self._api_catalog)
-            self._set_status(
-                'Catálogo atualizado ({} satélites) / Catalog updated ({} satellites)'.format(
-                    len(self._api_catalog), len(self._api_catalog)))
-        except Exception as e:
-            # Mantém o catálogo estático como fallback / Keep static catalog as fallback
-            self._set_status(
-                'Catálogo estático (API indisponível: {}) / Static catalog (API unavailable: {})'.format(
-                    str(e)[:60], str(e)[:60]))
+    def _on_catalog_failed(self, msg):
+        """Mantém o catálogo estático como fallback quando a API falha / Keep static catalog as fallback when API fails."""
+        self._set_status(
+            'Catálogo estático (API indisponível: {}) / Static catalog (API unavailable: {})'.format(
+                msg[:60], msg[:60]))
 
     def _on_satellite_changed(self, _idx):
         """Atualiza coleções ao mudar o satélite / Update collections when satellite changes."""

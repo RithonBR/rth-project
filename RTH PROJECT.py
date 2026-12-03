@@ -264,11 +264,12 @@ class rthproject:
         """Inicializa a interface gráfica do plugin / Initialize the plugin graphical interface."""
 
         # ── 1. RTH API BROWSER ───────────────────────────────────────────────
-        _browser_action = self.add_action(
+        self._browser_action = self.add_action(
             self._icon('icon.png'),
             text=self.tr(u'RTH Catálogo de Cenas / RTH Scene Catalog'),
             callback=self.open_rth_ui,
             parent=self.iface.mainWindow())
+        _browser_action = self._browser_action
         for action in self.actions:
             self.iface.registerMainWindowAction(action, '')
 
@@ -1057,21 +1058,35 @@ class rthproject:
 
     def open_rth_ui(self):
         """Abre o diálogo principal do RTH API BROWSER / Open the main RTH API BROWSER dialog."""
-        # Verifica se o módulo de diálogo foi carregado / Check if dialog module was loaded
         if self.dialog_class is None:
             self.iface.messageBar().pushMessage(
                 'RTH', 'Módulo de diálogo não disponível / Dialog module not available', level=Qgis.MessageLevel.Warning)
             return
         try:
-            # Cria o diálogo se ainda não existir, passando a interface QGIS / Create dialog if it does not exist yet, passing QGIS interface
             if not hasattr(self, 'dlg') or self.dlg is None:
-                self.dlg = self.dialog_class(self.iface)
-            # Exibe o diálogo / Show the dialog
+                # Desabilita o botão enquanto cria o diálogo e carrega o catálogo em background
+                # Disable button while creating the dialog and loading catalog in background
+                self._browser_action.setEnabled(False)
+                self._browser_action.setText(self.tr(u'RTH Catálogo — Carregando provedores... / Loading providers...'))
+                try:
+                    self.dlg = self.dialog_class(self.iface)
+                except Exception:
+                    self._browser_action.setEnabled(True)
+                    self._browser_action.setText(self.tr(u'RTH Catálogo de Cenas / RTH Scene Catalog'))
+                    raise
+                # Reabilita quando o loader do catálogo terminar (done ou failed)
+                # Re-enable when catalog loader finishes (done or failed)
+                loader = getattr(self.dlg, '_catalog_loader', None)
+                if loader and loader.isRunning():
+                    def _re_enable():
+                        self._browser_action.setEnabled(True)
+                        self._browser_action.setText(self.tr(u'RTH Catálogo de Cenas / RTH Scene Catalog'))
+                    loader.finished.connect(_re_enable)
+                else:
+                    self._browser_action.setEnabled(True)
+                    self._browser_action.setText(self.tr(u'RTH Catálogo de Cenas / RTH Scene Catalog'))
             self.dlg.show()
-            # Traz o diálogo para frente / Bring dialog to front
             self.dlg.raise_()
-            # Ativa a janela do diálogo / Activate the dialog window
             self.dlg.activateWindow()
         except Exception as e:
-            # Exibe o erro na barra de mensagens / Show error in the message bar
             self.iface.messageBar().pushMessage('RTH', str(e), level=Qgis.MessageLevel.Warning)

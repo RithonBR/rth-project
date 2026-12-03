@@ -133,12 +133,20 @@ def _try_gdal(url, width, height):
         if len(bands) == 1:
             bands = bands * 3
 
-        # Normaliza cada banda para 0-255 / Normalize each band to 0-255
+        # Normaliza cada banda para 0-255 com stretch percentílico / Normalize each band to 0-255 with percentile stretch
+        # Filtra NoData: zeros e valores próximos ao máximo uint16 (>60000) são marcadores comuns de NoData no BDC.
+        # Min/max puro causa imagem preta quando um único pixel NoData (ex: 65535) estica o intervalo.
         def _norm(arr):
-            mn, mx = float(arr.min()), float(arr.max())
-            if mx == mn:
+            a = arr.astype(np.float32)
+            valid = a[(a > 0) & (a < 60000)]
+            if valid.size < 10:
+                valid = a[a > 0]
+            if valid.size < 10:
                 return np.zeros_like(arr, dtype=np.uint8)
-            return ((arr - mn) / (mx - mn) * 255).astype(np.uint8)
+            p2, p98 = np.percentile(valid, (2, 98))
+            if p98 <= p2:
+                return np.zeros_like(arr, dtype=np.uint8)
+            return np.clip((a - p2) / (p98 - p2) * 255, 0, 255).astype(np.uint8)
 
         r, g, b = _norm(bands[0]), _norm(bands[1]), _norm(bands[2])
 

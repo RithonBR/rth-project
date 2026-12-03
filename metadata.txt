@@ -7,7 +7,7 @@ name=RTH PROJECT
 qgisMinimumVersion=3.40.7
 qgisMaximumVersion=4.99
 description=60 ferramentas integradas para sensoriamento remoto e agricultura de precisão. O RTH Catálogo de Cenas conecta o QGIS a múltiplos catálogos STAC — INPE/BDC, Planetary Computer e AWS Element84 — para buscar, visualizar e baixar imagens de Sentinel-2, Landsat, CBERS e Amazônia-1 diretamente no QGIS, calcular índices de vegetação (NDVI, EVI, SAVI, MSAVI, NDWI ou fórmula livre) lendo apenas o talhão selecionado via COG e monitorar desmatamento em tempo real. O GeoBase centraliza o acesso a dados públicos brasileiros de FUNAI, ANA, ICMBio, IBAMA, INCRA, ANEEL e mais de 30 fontes WMS/WFS em um catálogo integrado, incluindo modelos de elevação (SRTM, Copernicus, AW3D) e dados PRODES. Para agricultura de precisão: geração de linhas de plantio e colheita com suporte a curvas, carreadores, exportação de planos de manejo para 8 marcas de monitores agrícolas com formato ISO-XML para John Deere e análise de azimute e regularidade de linhas. Para drone: planejador de missão com cálculo automático de GSD e sobreposição, estimativa de baterias e tempo de voo, exportação para Litchi, Mission Planner e KMZ, geração de ortomosaicos e MDEs via GDAL. Quatro aplicativos Google Earth Engine acessíveis direto do menu cobrem análise temporal, séries de vegetação, dados climáticos e monitoramento de desmatamento. Ferramentas de automação — ciclo de visibilidade de camadas, cálculo de área em hectares com UTM regional automático, revisor de polígonos, integração com Google Earth Pro e exportação para File Geodatabase — agilizam o fluxo diário do profissional de sensoriamento remoto.
-version=1.3.3
+version=1.3.4
 author=Luciano "Rithon" Junior
 email=lucianoufscagve@gmail.com
 
@@ -22,6 +22,20 @@ repository=https://github.com/RithonBR/rth-project
 hasProcessingProvider=no
 # Uncomment the following line and add your changelog:
 changelog=
+    1.3.4 (2026-12-03)
+    BR Apos atualizar o plugin, reinicie o QGIS para que as mudancas tenham efeito. Sem o reinicio, o QGIS continua usando a versao anterior em memoria.
+    US After updating the plugin, restart QGIS for the changes to take effect. Without restarting, QGIS keeps running the previous version from memory.
+    BR RTH Catalogo de Cenas — AWS Element84: corrigida paginacao que retornava sempre a primeira pagina. A API usa cursor (token next), nao offset. Implementado infinite scroll: role para baixo para carregar mais cenas sem trocar de pagina.
+    US RTH Scene Catalog — AWS Element84: fixed pagination that always returned the first page. The API uses a cursor (next token), not offset. Implemented infinite scroll: scroll down to load more scenes without changing page.
+    BR RTH Catalogo de Cenas — Thumbnails pretas corrigidas no provedor INPE/BDC: pixels NoData (valor 65535 em uint16) agora sao excluidos do calculo de stretch percentilico 2%/98%, evitando que dados reais fiquem comprimidos e resultem em imagem preta.
+    US RTH Scene Catalog — Fixed black thumbnails for INPE/BDC provider: NoData pixels (value 65535 in uint16) are now excluded from the 2%/98% percentile stretch calculation, preventing real data from being compressed into a black image.
+    BR RTH Catalogo de Cenas — Clicar em Proxima/Anterior agora cancela imediatamente os workers de thumbnail da pagina atual, liberando o pool de threads e respondendo mais rapido.
+    US RTH Scene Catalog — Clicking Next/Previous now immediately cancels the current page's thumbnail workers, freeing the thread pool and responding faster.
+    BR Compatibilidade com QGIS 4.2 (PyQt6): corrigido erro ModuleNotFoundError ao importar sip — adicionado fallback automatico para PyQt6.sip.
+    US QGIS 4.2 (PyQt6) compatibility: fixed ModuleNotFoundError when importing sip — added automatic fallback to PyQt6.sip.
+    BR Testes automatizados adicionados para as correcoes recentes: stretch NoData, norm percentilico e logica de paginacao (25 testes, executaveis sem QGIS).
+    US Automated tests added for recent fixes: NoData stretch, percentile norm and pagination logic (25 tests, runnable without QGIS).
+
     1.3.3 (2026-11-25)
     BR Apos atualizar o plugin, reinicie o QGIS para que as mudancas tenham efeito. Sem o reincio, o QGIS continua usando a versao anterior em memoria.
     US After updating the plugin, restart QGIS for the changes to take effect. Without restarting, QGIS keeps running the previous version from memory.

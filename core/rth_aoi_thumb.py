@@ -236,9 +236,16 @@ class AoiThumbWorker(QRunnable):
         if arr is None:
             return None
         a = arr.astype('float32')
-        p2, p98 = np.percentile(a[a > 0], (2, 98)) if (a > 0).any() else (0.0, 1.0)
+        # Exclui NoData: zeros e valores próximos ao máximo uint16 (>60000).
+        # Sem esse filtro, um único pixel NoData=65535 comprime dados reais (0–500) para quase preto.
+        valid = a[(a > 0) & (a < 60000)]
+        if valid.size < 10:
+            valid = a[a > 0]  # relaxa limite superior
+        if valid.size < 10:
+            return None  # área toda NoData — retorna None para o chamador tentar fallback
+        p2, p98 = np.percentile(valid, (2, 98))
         if p98 <= p2:
-            return np.zeros(arr.shape, dtype='uint8')
+            return None
         a = np.clip((a - p2) / (p98 - p2) * 255.0, 0, 255)
         return a.astype('uint8')
 

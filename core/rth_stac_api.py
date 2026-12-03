@@ -130,8 +130,8 @@ def search_stac(collection_id, bbox, date_ini, date_fim, cloud_max, page=1, limi
         'datetime':    '{}/{}'.format(date_ini, date_fim),
         'limit':       limit,
     }
-    # AWS Element84 e outros endpoints STAC v1 não aceitam 'page' no body POST —
-    # usam 'token' para paginação. Só enviamos 'page' para o BDC/INPE.
+    # BDC/INPE aceita paginação por número de página.
+    # Outros provedores sem cursor próprio também usam page (não suportam offset).
     if endpoint == STAC_BDC:
         payload['page'] = page
     data = json.dumps(payload).encode('utf-8')
@@ -174,16 +174,20 @@ def search_stac(collection_id, bbox, date_ini, date_fim, cloud_max, page=1, limi
 
 
 def search_stac_pc(collection_id, bbox, date_ini, date_fim, cloud_max, limit=100, cursor_body=None):
-    """Busca no Planetary Computer usando paginação por cursor / Search Planetary Computer using cursor-based pagination.
+    """Busca com paginação por cursor — Planetary Computer e AWS Element84 / Cursor-based search — Planetary Computer and AWS Element84.
 
-    O PC não usa número de página — usa token cursor nos links next/previous.
-    PC doesn't use page numbers — it uses cursor tokens in next/previous links.
+    Ambos os provedores usam um token cursor nos links next/previous em vez de número de página.
+    Element84 retorna 'context.matched' com o total real; PC geralmente não informa total.
+    Both providers use a cursor token in next/previous links instead of page numbers.
+    Element84 returns 'context.matched' with the real total; PC usually doesn't report total.
 
-    :param cursor_body: body completo do link next/previous retornado pelo PC na página anterior.
-                        Quando None, faz a primeira página. / Complete body from the PC next/previous
+    :param cursor_body: body completo do link next/previous retornado na página anterior.
+                        Quando None, faz a primeira página. / Complete body from the next/previous
                         link returned on the previous page. When None, fetches the first page.
     :returns: tupla (features, total_matched, next_body, prev_body) /
               tuple (features, total_matched, next_body, prev_body)
+              total_matched é 0 quando o provedor não informa o total (ex: PC) /
+              total_matched is 0 when the provider does not report the total (e.g. PC)
     :rtype: tuple[list[dict], int, dict|None, dict|None]
     """
     endpoint, real_id = _route_for(collection_id)
@@ -228,9 +232,17 @@ def search_stac_pc(collection_id, bbox, date_ini, date_fim, cloud_max, limit=100
         elif rel == 'previous' and body:
             prev_body = body
 
-    # PC não informa total — se tem next link há mais páginas
-    # PC doesn't report total — if there's a next link there are more pages
-    total_matched = len(features) if not next_body else (2 * limit)
+    # Element84 informa total em context.matched ou numberMatched; PC geralmente não.
+    # Element84 reports total in context.matched or numberMatched; PC usually does not.
+    ctx = result.get('context', {})
+    if isinstance(ctx, dict) and ctx.get('matched') is not None:
+        total_matched = ctx['matched']
+    elif result.get('numberMatched') is not None:
+        total_matched = result['numberMatched']
+    elif not next_body:
+        total_matched = len(features)
+    else:
+        total_matched = 0  # total desconhecido (PC) — 0 sinaliza "sem total" para a UI
 
     if cloud_max < 100:
         features = [
